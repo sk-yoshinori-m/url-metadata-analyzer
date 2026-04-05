@@ -1,0 +1,471 @@
+---
+import '../styles/global.css';
+---
+
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>URL Metadata Analyzer</title>
+  </head>
+  <body class="bg-[#f8f7f4] text-gray-900">
+
+    <style>
+      /* ── Hero: 全画面 → コンパクト ── */
+      .search-hero {
+        height: 100vh;
+        background: white;
+        box-shadow: 0 1px 0 #ececec;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        transition: height 0.72s cubic-bezier(0.4, 0, 0.2, 1);
+        overflow: hidden;
+      }
+      .search-hero.compact { height: 136px; }
+
+      /* ── タイトル: 消えながら縮む ── */
+      .hero-text {
+        max-height: 160px;
+        overflow: hidden;
+        margin-bottom: 2.25rem;
+        transition:
+          opacity 0.22s ease,
+          transform 0.22s ease,
+          max-height 0.65s cubic-bezier(0.4, 0, 0.2, 1),
+          margin-bottom 0.65s cubic-bezier(0.4, 0, 0.2, 1);
+      }
+      .search-hero.compact .hero-text {
+        opacity: 0;
+        transform: translateY(-10px);
+        max-height: 0;
+        margin-bottom: 0;
+        pointer-events: none;
+      }
+
+      /* ── 結果エリア: 下からふわっと浮上 ── */
+      .results-wrapper {
+        opacity: 0;
+        transform: translateY(32px);
+        transition:
+          opacity 0.55s ease 0.48s,
+          transform 0.55s cubic-bezier(0.25, 0.46, 0.45, 0.94) 0.48s;
+        pointer-events: none;
+      }
+      .results-wrapper.visible {
+        opacity: 1;
+        transform: translateY(0);
+        pointer-events: auto;
+      }
+
+      /* ── テーブル行: 追加時に1行ずつ浮上 ── */
+      @keyframes rowIn {
+        from { opacity: 0; transform: translateY(8px); }
+        to   { opacity: 1; transform: translateY(0); }
+      }
+      .row-enter { animation: rowIn 0.38s cubic-bezier(0.25, 0.46, 0.45, 0.94) forwards; }
+
+      /* ── スピナー ── */
+      @keyframes spin { to { transform: rotate(360deg); } }
+      .spin { animation: spin 0.75s linear infinite; }
+
+      /* ── ポインター ── */
+      button { cursor: pointer; }
+
+      /* ── モーダル backdrop ── */
+      @keyframes backdropIn  { from { opacity: 0; } to { opacity: 1; } }
+      @keyframes backdropOut { from { opacity: 1; } to { opacity: 0; } }
+
+      /* ── モーダルカード ── */
+      @keyframes cardIn  {
+        from { opacity: 0; transform: scale(0.88) translateY(12px); }
+        to   { opacity: 1; transform: scale(1)    translateY(0); }
+      }
+      @keyframes cardOut {
+        from { opacity: 1; transform: scale(1)    translateY(0); }
+        to   { opacity: 0; transform: scale(0.88) translateY(12px); }
+      }
+
+      #csvModal                   { display: none; }
+      #csvModal.open              { display: flex; }
+      #csvModal .backdrop         { animation: backdropIn  0.2s ease forwards; }
+      #csvModal .backdrop.closing { animation: backdropOut 0.18s ease forwards; }
+      #csvModal .card             { animation: cardIn  0.28s cubic-bezier(0.34, 1.4, 0.64, 1) forwards; }
+      #csvModal .card.closing     { animation: cardOut 0.18s ease forwards; }
+    </style>
+
+    <!-- ヒーローエリア -->
+    <div id="searchHero" class="search-hero">
+      <div class="w-full max-w-4xl px-6 text-center">
+
+        <div id="heroText" class="hero-text">
+          <h1 class="text-4xl font-extrabold tracking-tight text-gray-900 mb-2">
+            URL Metadata Analyzer
+          </h1>
+          <p class="text-gray-400 text-base">URLを入力してメタデータをまとめて抽出・CSV保存</p>
+        </div>
+
+        <form id="analyzeForm">
+          <div class="relative flex items-center max-w-2xl mx-auto">
+            <span class="absolute left-5 text-gray-400 pointer-events-none">
+              <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M17 11A6 6 0 1 1 5 11a6 6 0 0 1 12 0z"/>
+              </svg>
+            </span>
+            <input
+              id="urlInput"
+              type="url"
+              placeholder="https://example.com を入力..."
+              required
+              class="w-full rounded-full border border-gray-200 bg-white pl-14 pr-36 py-4 text-base shadow-md focus:border-[#0e7490] focus:outline-none focus:ring-[3px] focus:ring-[#0e7490]/20 placeholder:text-gray-300 transition-shadow"
+            />
+            <button
+              type="submit"
+              id="analyzeBtn"
+              class="absolute right-1.5 flex items-center gap-2 rounded-full bg-[#0e7490] px-6 py-2.5 text-sm font-semibold text-white hover:bg-[#155e75] focus:outline-none focus:ring-2 focus:ring-[#0e7490]/50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors shadow-sm"
+            >
+              <svg id="analyzeBtnSpinner" class="hidden spin h-4 w-4" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
+                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"/>
+              </svg>
+              <span id="analyzeBtnLabel">分析する</span>
+            </button>
+          </div>
+        </form>
+
+      </div>
+    </div>
+
+    <!-- メインコンテンツ -->
+    <main class="mx-auto max-w-7xl px-4 py-8">
+
+      <!-- エラー -->
+      <div id="errorBox" class="hidden mb-6 flex items-center gap-3 rounded-xl border border-red-200 bg-red-50 px-5 py-4 text-sm text-red-700">
+        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 shrink-0 text-red-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
+        </svg>
+        <span id="errorText"></span>
+      </div>
+
+      <!-- 結果ラッパー（アニメーション用） -->
+      <div id="resultsWrapper" class="results-wrapper">
+
+        <!-- コントロールバー -->
+        <div id="controlBar" class="hidden mb-4 flex items-center justify-between">
+          <h2 class="text-lg font-bold text-gray-800">
+            抽出結果
+            <span id="rowCount" class="ml-2 text-sm font-normal text-gray-400"></span>
+          </h2>
+          <div class="flex gap-2">
+            <button
+              id="clearBtn"
+              class="rounded-full border border-gray-200 bg-white px-5 py-2 text-sm font-medium text-gray-600 hover:bg-gray-50 hover:border-gray-300 focus:outline-none focus:ring-2 focus:ring-gray-200 transition-colors shadow-sm"
+            >
+              クリア
+            </button>
+            <button
+              id="exportBtn"
+              class="flex items-center gap-2 rounded-full bg-[#0e7490] px-5 py-2 text-sm font-semibold text-white hover:bg-[#155e75] focus:outline-none focus:ring-2 focus:ring-[#0e7490]/40 disabled:opacity-50 disabled:cursor-not-allowed transition-colors shadow-sm"
+            >
+              <svg id="exportBtnSpinner" class="hidden spin h-4 w-4" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
+                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"/>
+              </svg>
+              <span id="exportBtnLabel">CSV 保存</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- テーブル -->
+        <div id="tableContainer" class="hidden overflow-x-auto rounded-2xl border border-gray-200 shadow-sm bg-white">
+          <table class="w-full text-sm">
+            <thead>
+              <tr class="border-b border-gray-100 bg-gray-50 text-left text-xs font-semibold uppercase tracking-wider text-gray-500">
+                <th class="px-5 py-3.5 whitespace-nowrap">URL</th>
+                <th class="px-5 py-3.5 whitespace-nowrap">Title</th>
+                <th class="px-5 py-3.5 whitespace-nowrap">Meta Description</th>
+                <th class="px-5 py-3.5 whitespace-nowrap">OG Title</th>
+                <th class="px-5 py-3.5 whitespace-nowrap">OG Description</th>
+                <th class="px-5 py-3.5 whitespace-nowrap">OG Image</th>
+                <th class="px-5 py-3.5 whitespace-nowrap">Canonical</th>
+                <th class="px-5 py-3.5 whitespace-nowrap">Charset</th>
+                <th class="px-5 py-3.5 whitespace-nowrap">Robots</th>
+                <th class="px-5 py-3.5 whitespace-nowrap">H1</th>
+              </tr>
+            </thead>
+            <tbody id="resultsBody" class="divide-y divide-gray-50"></tbody>
+          </table>
+        </div>
+
+      </div><!-- /resultsWrapper -->
+    </main>
+
+    <!-- ── CSV 保存 モーダル ── -->
+    <div
+      id="csvModal"
+      class="fixed inset-0 z-50 items-center justify-center"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="csvModalTitle"
+    >
+      <!-- 背景 -->
+      <div id="csvModalBackdrop" class="backdrop absolute inset-0 bg-black/40 backdrop-blur-[2px]"></div>
+
+      <!-- カード -->
+      <div id="csvModalCard" class="card relative bg-white rounded-3xl shadow-2xl px-8 py-10 max-w-sm w-full mx-4 text-center">
+
+        <!-- アイコン（成功 / エラーで切り替え） -->
+        <div id="csvModalIconWrap" class="w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-5">
+          <!-- 成功アイコン -->
+          <svg id="csvModalIconSuccess" xmlns="http://www.w3.org/2000/svg" class="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/>
+          </svg>
+          <!-- エラーアイコン -->
+          <svg id="csvModalIconError" xmlns="http://www.w3.org/2000/svg" class="hidden h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
+          </svg>
+        </div>
+
+        <h3 id="csvModalTitle" class="text-xl font-bold text-gray-900 mb-2"></h3>
+        <p id="csvModalBody" class="text-sm text-gray-500 break-all leading-relaxed mb-8"></p>
+
+        <button
+          id="csvModalClose"
+          class="w-full rounded-full bg-[#0e7490] py-3 text-sm font-semibold text-white hover:bg-[#155e75] focus:outline-none focus:ring-2 focus:ring-[#0e7490]/50 transition-colors"
+        >
+          OK
+        </button>
+      </div>
+    </div>
+
+    <script>
+      interface MetadataResult {
+        url: string;
+        title: string;
+        metaDescription: string;
+        ogTitle: string;
+        ogDescription: string;
+        ogImage: string;
+        canonical: string;
+        charset: string;
+        robots: string;
+        h1: string;
+        fetchedAt: string;
+      }
+
+      const results: MetadataResult[] = [];
+      let isCompact = false;
+
+      const searchHero          = document.getElementById('searchHero')!;
+      const form                = document.getElementById('analyzeForm') as HTMLFormElement;
+      const urlInput            = document.getElementById('urlInput') as HTMLInputElement;
+      const analyzeBtn          = document.getElementById('analyzeBtn') as HTMLButtonElement;
+      const analyzeBtnSpinner   = document.getElementById('analyzeBtnSpinner')!;
+      const analyzeBtnLabel     = document.getElementById('analyzeBtnLabel')!;
+      const errorBox            = document.getElementById('errorBox')!;
+      const errorText           = document.getElementById('errorText')!;
+      const resultsWrapper      = document.getElementById('resultsWrapper')!;
+      const controlBar          = document.getElementById('controlBar')!;
+      const tableContainer      = document.getElementById('tableContainer')!;
+      const resultsBody         = document.getElementById('resultsBody') as HTMLTableSectionElement;
+      const rowCount            = document.getElementById('rowCount')!;
+      const clearBtn            = document.getElementById('clearBtn') as HTMLButtonElement;
+      const exportBtn           = document.getElementById('exportBtn') as HTMLButtonElement;
+      const exportBtnSpinner    = document.getElementById('exportBtnSpinner')!;
+      const exportBtnLabel      = document.getElementById('exportBtnLabel')!;
+
+      // モーダル要素
+      const csvModal            = document.getElementById('csvModal')!;
+      const csvModalBackdrop    = document.getElementById('csvModalBackdrop')!;
+      const csvModalCard        = document.getElementById('csvModalCard')!;
+      const csvModalIconWrap    = document.getElementById('csvModalIconWrap')!;
+      const csvModalIconSuccess = document.getElementById('csvModalIconSuccess')!;
+      const csvModalIconError   = document.getElementById('csvModalIconError')!;
+      const csvModalTitle       = document.getElementById('csvModalTitle')!;
+      const csvModalBody        = document.getElementById('csvModalBody')!;
+      const csvModalClose       = document.getElementById('csvModalClose')!;
+
+      /* ── モーダル ── */
+      function openModal(type: 'success' | 'error', title: string, body: string) {
+        // アイコン・色をセット
+        if (type === 'success') {
+          csvModalIconWrap.className = 'w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-5 bg-green-100';
+          csvModalIconSuccess.setAttribute('class', 'h-8 w-8 text-green-500');
+          csvModalIconError.setAttribute('class', 'hidden h-8 w-8');
+          csvModalClose.className = 'w-full rounded-full bg-[#0e7490] py-3 text-sm font-semibold text-white hover:bg-[#155e75] focus:outline-none focus:ring-2 focus:ring-[#0e7490]/50 transition-colors';
+        } else {
+          csvModalIconWrap.className = 'w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-5 bg-red-100';
+          csvModalIconSuccess.setAttribute('class', 'hidden h-8 w-8');
+          csvModalIconError.setAttribute('class', 'h-8 w-8 text-red-500');
+          csvModalClose.className = 'w-full rounded-full bg-red-500 py-3 text-sm font-semibold text-white hover:bg-red-600 focus:outline-none focus:ring-2 focus:ring-red-300 transition-colors';
+        }
+
+        csvModalTitle.textContent = title;
+        csvModalBody.textContent = body;
+
+        // アニメーションをリセットして再生
+        csvModalBackdrop.classList.remove('closing');
+        csvModalCard.classList.remove('closing');
+        csvModal.classList.add('open');
+        document.body.style.overflow = 'hidden';
+      }
+
+      function closeModal() {
+        csvModalBackdrop.classList.add('closing');
+        csvModalCard.classList.add('closing');
+        csvModalCard.addEventListener('animationend', () => {
+          csvModal.classList.remove('open');
+          document.body.style.overflow = '';
+        }, { once: true });
+      }
+
+      csvModalClose.addEventListener('click', closeModal);
+      csvModalBackdrop.addEventListener('click', closeModal);
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && csvModal.classList.contains('open')) closeModal();
+      });
+
+      /* ── エラー表示 ── */
+      function showError(msg: string) {
+        errorText.textContent = msg;
+        errorBox.classList.remove('hidden');
+      }
+      function hideError() {
+        errorBox.classList.add('hidden');
+      }
+
+      /* ── 初回成功時: ヒーローを縮小 → 結果エリアをフェードイン ── */
+      function activateCompact() {
+        if (isCompact) return;
+        isCompact = true;
+        searchHero.classList.add('compact');
+        controlBar.classList.remove('hidden');
+        tableContainer.classList.remove('hidden');
+        resultsWrapper.classList.add('visible');
+      }
+
+      function updateCount() {
+        rowCount.textContent = `${results.length} 件`;
+      }
+
+      /* ── テーブルセル生成 ── */
+      function cell(value: string): HTMLTableCellElement {
+        const td = document.createElement('td');
+        td.className = 'px-5 py-4 align-top';
+        const div = document.createElement('div');
+        div.className = 'whitespace-pre-wrap break-all min-w-[120px] max-w-[300px] text-gray-700';
+        div.textContent = value || '—';
+        if (!value) div.classList.add('text-gray-300');
+        td.appendChild(div);
+        return td;
+      }
+
+      /* ── 行追加 ── */
+      function addRow(result: MetadataResult) {
+        const tr = document.createElement('tr');
+        tr.className = 'hover:bg-[#ecfeff] transition-colors row-enter';
+        tr.addEventListener('animationend', () => tr.classList.remove('row-enter'));
+
+        const urlTd = document.createElement('td');
+        urlTd.className = 'px-5 py-4 align-top';
+        const a = document.createElement('a');
+        a.href = result.url;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.className = 'text-[#0e7490] hover:underline break-all block min-w-[160px] max-w-[280px]';
+        a.textContent = result.url;
+        urlTd.appendChild(a);
+
+        tr.appendChild(urlTd);
+        tr.appendChild(cell(result.title));
+        tr.appendChild(cell(result.metaDescription));
+        tr.appendChild(cell(result.ogTitle));
+        tr.appendChild(cell(result.ogDescription));
+        tr.appendChild(cell(result.ogImage));
+        tr.appendChild(cell(result.canonical));
+        tr.appendChild(cell(result.charset));
+        tr.appendChild(cell(result.robots));
+        tr.appendChild(cell(result.h1));
+
+        resultsBody.appendChild(tr);
+      }
+
+      /* ── フォーム送信 ── */
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        hideError();
+
+        const url = urlInput.value.trim();
+        analyzeBtn.disabled = true;
+        analyzeBtnLabel.textContent = '取得中…';
+        analyzeBtnSpinner.classList.remove('hidden');
+
+        try {
+          const res = await fetch('/api/analyze', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ url }),
+          });
+
+          const data = await res.json() as MetadataResult & { error?: string };
+
+          if (!res.ok) {
+            showError(data.error ?? 'エラーが発生しました');
+            return;
+          }
+
+          results.push(data);
+          addRow(data);
+          updateCount();
+          activateCompact();
+          urlInput.value = '';
+        } catch {
+          showError('ネットワークエラーが発生しました');
+        } finally {
+          analyzeBtn.disabled = false;
+          analyzeBtnLabel.textContent = '分析する';
+          analyzeBtnSpinner.classList.add('hidden');
+        }
+      });
+
+      /* ── クリア ── */
+      clearBtn.addEventListener('click', () => {
+        results.length = 0;
+        resultsBody.innerHTML = '';
+        updateCount();
+      });
+
+      /* ── CSV 保存 ── */
+      exportBtn.addEventListener('click', async () => {
+        exportBtn.disabled = true;
+        exportBtnLabel.textContent = '保存中…';
+        exportBtnSpinner.classList.remove('hidden');
+
+        try {
+          const res = await fetch('/api/export-csv', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ rows: results }),
+          });
+
+          const data = await res.json() as { filename?: string; path?: string; error?: string };
+
+          if (!res.ok) {
+            openModal('error', '保存に失敗しました', data.error ?? 'CSV の書き込みでエラーが発生しました');
+            return;
+          }
+
+          openModal('success', 'CSVを保存しました', data.path ?? data.filename ?? '');
+        } catch {
+          openModal('error', '保存に失敗しました', 'ネットワークエラーが発生しました');
+        } finally {
+          exportBtn.disabled = false;
+          exportBtnLabel.textContent = 'CSV 保存';
+          exportBtnSpinner.classList.add('hidden');
+        }
+      });
+    </script>
+  </body>
+</html>
